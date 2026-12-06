@@ -9,6 +9,8 @@ Korean version: [CHANGELOG.md](CHANGELOG.md).
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-12-06
+
 ### Fixed
 
 - Fixed the Windows installer's per-user profile activation (`EnableForUser`) failing under PowerShell 7 with a `rundll32.exe` argument parsing error (`Missing entry: $dll64,`).
@@ -454,7 +456,8 @@ This version is **0.8.0**, not 0.7.1, because the pack file format changed. Pack
 
 - First release: English/Korean auto-decision input method for Windows (TSF), Tab completion, per-app rules, KakaoTalk compatibility.
 
-[Unreleased]: https://github.com/iamallyouneed/tacit/compare/v0.10.10...HEAD
+[Unreleased]: https://github.com/iamallyouneed/tacit/compare/v0.10.11...HEAD
+[0.10.11]: https://github.com/iamallyouneed/tacit/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/iamallyouneed/tacit/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/iamallyouneed/tacit/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/iamallyouneed/tacit/compare/v0.10.7...v0.10.8

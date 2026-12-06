@@ -9,6 +9,8 @@ GitHub 릴리스 노트가 되고 대시보드의 업데이트 탭에도 그대�
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-12-06
+
 ### 수정
 
 - Windows 설치기의 사용자 프로필 활성화(`EnableForUser`)가 PowerShell 7에서 `rundll32.exe` 인자 파싱 오류(`Missing entry: $dll64,`)로 실패하던 문제를 고쳤습니다.
@@ -454,7 +456,8 @@ GitHub 릴리스 노트가 되고 대시보드의 업데이트 탭에도 그대�
 
 - 첫 공개: Windows용 영어·한국어 자동 판별 입력기(TSF), Tab 자동완성, 앱별 규칙, 카카오톡 호환.
 
-[Unreleased]: https://github.com/iamallyouneed/tacit/compare/v0.10.10...HEAD
+[Unreleased]: https://github.com/iamallyouneed/tacit/compare/v0.10.11...HEAD
+[0.10.11]: https://github.com/iamallyouneed/tacit/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/iamallyouneed/tacit/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/iamallyouneed/tacit/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/iamallyouneed/tacit/compare/v0.10.7...v0.10.8
