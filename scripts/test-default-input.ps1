@@ -54,3 +54,35 @@ foreach ($case in $cases) {
     if ($script:languages[0].InputMethodTips -notcontains $system) { throw 'System IME was removed' }
     Write-Host "PASS: $($case.Name)"
 }
+
+# Regression for #27: PowerShell parses `& rundll32.exe $dll64, EnableForUser` as an array
+# expression, which breaks under PowerShell 7 (`Missing entry: $dll64,`).
+$badRundll = $ast.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.CommandAst] -and
+        $node.GetCommandName() -eq 'rundll32.exe' -and
+        @($node.CommandElements | Where-Object { $_ -is [Management.Automation.Language.ArrayLiteralAst] }).Count -gt 0
+}, $true)
+if ($badRundll.Count) {
+    throw "Installer invokes rundll32.exe with a PowerShell array expression: $($badRundll[0].Extent.Text)"
+}
+$enableFn = $ast.FindAll({
+    param($node)
+    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Enable-ForUser'
+}, $false)
+if (-not $enableFn.Count) { throw 'Enable-ForUser helper not found in install.ps1' }
+. ([scriptblock]::Create($enableFn[0].Extent.Text))
+$dll64 = 'C:\Program Files\tacit\tacit_tip.dll'
+$script:started = $null
+function Start-Process($FilePath, $ArgumentList, [switch]$Wait) {
+    $script:started = @{ FilePath = $FilePath; ArgumentList = $ArgumentList; Wait = $Wait.IsPresent }
+}
+Enable-ForUser
+if (-not $script:started -or
+    $script:started.FilePath -cne 'rundll32.exe' -or
+    $script:started.ArgumentList -isnot [string] -or
+    $script:started.ArgumentList -cne '"C:\Program Files\tacit\tacit_tip.dll",EnableForUser' -or
+    -not $script:started.Wait) {
+    throw "Enable-ForUser invoked Start-Process unexpectedly: $($script:started | ConvertTo-Json -Compress)"
+}
+Write-Host 'PASS: Enable-ForUser rundll32 invocation'

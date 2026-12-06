@@ -420,6 +420,10 @@ function Set-SettingsShortcut([bool]$Present) {
     $shortcut.Save()
 }
 
+function Enable-ForUser {
+    Start-Process rundll32.exe -ArgumentList "`"$dll64`",EnableForUser" -Wait
+}
+
 # The Han/Eng key's shortcut works everywhere (desktop, taskbar, any app) through a keyboard
 # hook in its own process, started at sign-in: `rundll32 tacit_tip.dll,KeyHook`.
 function Stop-KeyHook {
@@ -557,7 +561,7 @@ try {
         $packSource = if ($stage) { $stage } else { $Source }
         if ($LocalSource -or $inCheckout) { Install-Packs $packSource } else { Install-ReleasePacks }
         # Per user: switch the registered profile on.
-        & rundll32.exe $dll64, EnableForUser
+        Enable-ForUser
         Set-Keyboards $true $defaultInputTip
         Set-SettingsShortcut $true
         Set-KeyHook $true
