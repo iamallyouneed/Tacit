@@ -647,7 +647,6 @@ impl InputSession {
         self.last_commit = Some(Committed {
             keys: word.keys,
             decided: word.decided,
-            committed_as: word.language,
             language: word.language,
             text: format!("{}{}", word.text, ch),
             boundary: ch.to_string(),
@@ -768,6 +767,9 @@ impl InputSession {
             return;
         }
         let word = self.finish_word();
+        if word.language != word.decided {
+            self.record(&word.keys, word.language, word.decided);
+        }
         client.insert_text(&word.text, None);
     }
 
@@ -799,7 +801,9 @@ impl InputSession {
         self.word.shown_language()
     }
 
-    /// Decides the current word, learns an Esc override, and resets the buffer.
+    /// Decides the current word and resets the buffer. Callers settle learning either
+    /// immediately (when no post-commit flip window opens) or in `finalize` when that window
+    /// closes.
     fn finish_word(&mut self) -> Word {
         let engine_choice = self.committed_language();
         let language = self.word.override_language().unwrap_or(engine_choice);
@@ -816,10 +820,6 @@ impl InputSession {
         } else {
             engine_choice
         };
-        if self.word.forced().is_some() && self.word.forced_by_user() {
-            let keys = self.word.keys().to_owned();
-            self.record(&keys, language, decided);
-        }
         let text = match language {
             #[cfg(feature = "japanese")]
             Language::Japanese => self.committed_japanese(),
@@ -854,6 +854,12 @@ impl InputSession {
             self.ja.added_n_marker = false;
         }
         word
+    }
+}
+
+impl Drop for InputSession {
+    fn drop(&mut self) {
+        self.close_flip_window();
     }
 }
 

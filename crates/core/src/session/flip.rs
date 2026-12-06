@@ -9,8 +9,7 @@ pub(super) struct Committed {
     pub(super) keys: String,
     /// What the engine chose before any Esc.
     pub(super) decided: Language,
-    /// What it went in as (Esc after the commit changes `language`).
-    pub(super) committed_as: Language,
+    /// The word's current reading (Esc after the commit changes `language`).
     pub(super) language: Language,
     /// Exactly what was inserted: the word plus its boundary character.
     pub(super) text: String,
@@ -52,7 +51,6 @@ impl InputSession {
         Some(Committed {
             keys: commit.keys.clone(),
             decided: commit.decided,
-            committed_as: commit.committed_as,
             language,
             text,
             boundary: commit.boundary.clone(),
@@ -66,10 +64,10 @@ impl InputSession {
         }
     }
 
-    /// The undo window closed: learn where the word ended up (once, not every reading Esc
-    /// passed through on the way).
+    /// The undo window closed: settle the final choice once (not intermediate readings Esc
+    /// passed through before or after the boundary).
     pub(super) fn finalize(&mut self, commit: &Committed) {
-        if commit.language != commit.committed_as {
+        if commit.language != commit.decided {
             self.record(&commit.keys, commit.language, commit.decided);
         }
     }

@@ -756,10 +756,12 @@ fn confirmation_does_not_reclassify_incomplete_jamo() {
     };
     r.type_("rr⎋ ");
     assert_eq!(r.text(), "rr ");
+    assert!(!r.key(Key::Other)); // settle the post-commit flip window
     assert_eq!(engine.pending().get("rr"), Some(&Language::English));
     assert!(engine.learned().is_empty());
     r.type_("rr⎋ ");
     assert_eq!(r.text(), "rr rr ");
+    assert!(!r.key(Key::Other));
     assert_eq!(engine.learned().get("rr"), Some(&Language::English));
     drop(r);
     drop(engine);
@@ -890,6 +892,7 @@ fn unchanged_correction_cycles_keep_first_origin_and_count_one_word() {
         }
         r.type_(" ");
         assert_eq!(r.text(), if corrected { "rr " } else { "ㄱㄱ " });
+        assert!(!r.key(Key::Other));
         assert_eq!(
             r.session.engine().pending().get("rr"),
             corrected.then_some(&Language::English)
@@ -975,6 +978,7 @@ fn digit_confirmation_and_correction_share_weak_and_strong_baselines() {
                 .unwrap()
                 .iter()
                 .any(|(keys, ctx)| keys == "rr" && !ctx.partial && ctx.before_digit));
+            assert!(!r.key(Key::Other));
             assert_eq!(
                 r.session.engine().pending().get("rr"),
                 (mode == "forced" && weak).then_some(&Language::English)
@@ -1013,6 +1017,7 @@ fn pre_and_post_boundary_corrections_learn_the_same_displayed_origin() {
         assert!(r.session.engine().learned().is_empty());
         r.type_("rr⎋ ");
         assert_eq!(r.text(), "앞😀 rr rr  뒤");
+        assert!(!r.key(Key::Other));
         assert_eq!(
             r.session.engine().learned().get("rr"),
             Some(&Language::English)
@@ -1291,11 +1296,11 @@ fn esc_while_typing_is_learned_the_second_time() {
     r.type_("so⎋ ");
     assert_eq!(r.text(), "내 ");
     r.type_("the so⎋ ");
+    r.type_("the so ");
     assert_eq!(
         r.session.engine().learned().get("so"),
         Some(&tacit_core::Language::Korean)
     );
-    r.type_("the so ");
     assert!(r.text().ends_with("내 "), "{}", r.text());
 }
 
@@ -1546,4 +1551,207 @@ fn text_left_before_the_caret_is_the_context_of_the_next_word() {
     r.erase(7);
     r.type_("en ");
     assert_eq!(r.text(), "안녕두 ");
+}
+
+// ---- Final-choice learning settlement (#23) ----
+
+struct AlwaysEnglish;
+
+impl tacit_core::DecisionEngine for AlwaysEnglish {
+    fn decide(&self, keys: &str, _: &tacit_core::DecisionContext) -> tacit_core::Decision {
+        tacit_core::Decision {
+            language: tacit_core::Language::English,
+            confidence: 1.0,
+            output: keys.into(),
+            explanation: "synthetic English baseline".into(),
+            runner_up: None,
+        }
+    }
+}
+
+#[test]
+fn reversed_precommit_correction_leaves_no_shape_or_word_evidence() {
+    let path = lexicon_path("settle-reverse-shape");
+    let _ = std::fs::remove_file(&path);
+    let engine = Arc::new(LearningEngine::new(
+        Box::new(AlwaysEnglish),
+        Some(path.clone()),
+    ));
+    let mut r = Rig {
+        session: InputSession::new(engine.clone(), AppPolicies::default(), true),
+        field: FakeTextField::new(),
+    };
+    r.type_("gkdl");
+    for _ in 0..3 {
+        r.key(Key::Escape);
+        if r.text() == "하이" {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "하이");
+    r.type_(" ");
+    assert_eq!(r.text(), "하이 ");
+    assert!(engine.pending().is_empty());
+    assert!(engine.learned().is_empty());
+    assert!(
+        !path.exists(),
+        "no learning should be persisted while flip window is open"
+    );
+    r.key(Key::Escape);
+    assert_eq!(r.text(), "gkdl ");
+    r.key(Key::Other);
+    assert!(engine.pending().is_empty());
+    assert!(engine.learned().is_empty());
+    assert!(
+        !path.exists(),
+        "reversing back to engine choice must not persist shape evidence"
+    );
+}
+
+#[test]
+fn reversed_precommit_correction_does_not_promote_stem_or_clear_prior_pending() {
+    use tacit_core::Language;
+    let path = lexicon_path("settle-reverse-stem");
+    let _ = std::fs::remove_file(&path);
+    let engine = Arc::new(LearningEngine::new(
+        Box::new(AlwaysEnglish),
+        Some(path.clone()),
+    ));
+    let mut r = Rig {
+        session: InputSession::new(engine.clone(), AppPolicies::default(), true),
+        field: FakeTextField::new(),
+    };
+    // First settled correction puts zorbitctldp in pending (once).
+    r.type_("zorbitctldp");
+    for _ in 0..4 {
+        r.key(Key::Escape);
+        if r.text() == "zorbitctl에" {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "zorbitctl에");
+    r.type_(" ");
+    r.key(Key::Other);
+    assert_eq!(engine.pending().get("zorbitctldp"), Some(&Language::Mixed));
+    assert!(engine.learned().is_empty());
+
+    // Second word: flip precommit to Mixed, commit with Space, then immediately reverse to English.
+    r.type_("zorbitctldp");
+    for _ in 0..4 {
+        r.key(Key::Escape);
+        if r.text().ends_with("zorbitctl에") {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "zorbitctl에 zorbitctl에");
+    r.type_(" ");
+    for _ in 0..4 {
+        r.key(Key::Escape);
+        if r.text() == "zorbitctl에 zorbitctldp " {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "zorbitctl에 zorbitctldp ");
+    r.key(Key::Other);
+
+    // Must not promote the stem "zorbitctl" or complete learning of "zorbitctldp".
+    assert!(engine.learned().is_empty());
+    assert_eq!(engine.pending().get("zorbitctldp"), Some(&Language::Mixed));
+}
+
+#[test]
+fn postcommit_change_after_precommit_correction_records_only_final_shape() {
+    use tacit_core::Language;
+    let path = lexicon_path("settle-final-only");
+    let _ = std::fs::remove_file(&path);
+    let engine = Arc::new(LearningEngine::new(
+        Box::new(AlwaysEnglish),
+        Some(path.clone()),
+    ));
+    let mut r = Rig {
+        session: InputSession::new(engine.clone(), AppPolicies::default(), true),
+        field: FakeTextField::new(),
+    };
+    r.type_("gkdldp");
+    // Precommit to Mixed ("gkdl에"), commit with Space, then postcommit to Korean ("하이에").
+    for _ in 0..4 {
+        r.key(Key::Escape);
+        if r.text() == "gkdl에" {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "gkdl에");
+    r.type_(" ");
+    for _ in 0..4 {
+        r.key(Key::Escape);
+        if r.text() == "하이에 " {
+            break;
+        }
+    }
+    assert_eq!(r.text(), "하이에 ");
+    r.key(Key::Other);
+    assert_eq!(engine.pending().get("gkdldp"), Some(&Language::Korean));
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let shapes = stored["shapes"].as_object().unwrap();
+    assert_eq!(
+        shapes.len(),
+        1,
+        "only final language shape should be recorded: {stored}"
+    );
+    assert_eq!(
+        shapes.get("ending:korean").and_then(|v| v.as_u64()),
+        Some(1)
+    );
+}
+
+#[test]
+fn precommit_correction_cycled_away_and_back_and_on_drop_settles_once() {
+    use tacit_core::Language;
+    let path = lexicon_path("settle-roundtrip-drop");
+    let _ = std::fs::remove_file(&path);
+    let engine = Arc::new(LearningEngine::new(
+        Box::new(AlwaysEnglish),
+        Some(path.clone()),
+    ));
+    {
+        let mut r = Rig {
+            session: InputSession::new(engine.clone(), AppPolicies::default(), true),
+            field: FakeTextField::new(),
+        };
+        // Precommit Esc → Space → postcommit Esc back to English → Esc back to Korean → Other.
+        r.type_("gkdl");
+        for _ in 0..3 {
+            r.key(Key::Escape);
+            if r.text() == "하이" {
+                break;
+            }
+        }
+        r.type_(" ");
+        r.key(Key::Escape);
+        assert_eq!(r.text(), "gkdl ");
+        for _ in 0..3 {
+            r.key(Key::Escape);
+            if r.text() == "하이 " {
+                break;
+            }
+        }
+        assert_eq!(r.text(), "하이 ");
+        r.key(Key::Other);
+        assert_eq!(engine.pending().get("gkdl"), Some(&Language::Korean));
+        assert!(engine.learned().is_empty());
+
+        // Second time: precommit Esc → Space, then drop session without another key.
+        r.type_("gkdl");
+        for _ in 0..3 {
+            r.key(Key::Escape);
+            if r.text().ends_with("하이") {
+                break;
+            }
+        }
+        r.type_(" ");
+    }
+    // Dropping the session settles the open flip window.
+    assert_eq!(engine.learned().get("gkdl"), Some(&Language::Korean));
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(stored["shapes"]["medium:korean"], 1);
 }
