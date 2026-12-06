@@ -11,7 +11,7 @@ use std::time::SystemTime;
 
 use tacit_core::session::NoopClient;
 use tacit_core::store::keys::{ChordKey, HangulAction, KeyAction, Mods};
-use tacit_core::store::policy::Override;
+use tacit_core::store::policy::{AppPolicy, Override};
 use tacit_core::{
     make_engine, AppPolicies, InputSession, Key, Languages, LearningEngine, Settings,
 };
@@ -109,6 +109,7 @@ pub struct Inner {
     /// assigned key when released).
     pending_modifier: Cell<Option<ChordKey>>,
     exe: String,
+    policy: Cell<AppPolicy>,
     stamps: Cell<Stamps>,
 }
 
@@ -134,6 +135,7 @@ impl Inner {
             eaten_in_test: Cell::new(None),
             pending_modifier: Cell::new(None),
             exe,
+            policy: Cell::new(AppPolicy::STANDARD),
             stamps: Cell::new(Stamps::read()),
         }
     }
@@ -253,16 +255,24 @@ impl Inner {
 
     /// Whether the key is ours to look at (TSF asks before it delivers).
     fn wants(&self, vk: u32, lparam: isize) -> bool {
-        let action = self.key_action(vk, lparam);
-        if matches!(action, Some(KeyAction::Pause | KeyAction::Send)) {
-            return true;
-        }
-        let session = self.session();
-        if !session.policy().enabled || session.paused() {
+        let cached = self.policy.get();
+        if !cached.enabled || cached.use_system_ime {
             return false;
         }
-        if action == Some(KeyAction::Flip) {
-            return session.is_composing() || session.has_flip_window();
+        let action = self.key_action(vk, lparam);
+        let session = self.session();
+        let policy = session.policy();
+        if let Some(action) = action {
+            if !allows_key_action(action, policy, session.paused()) {
+                return false;
+            }
+            return match action {
+                KeyAction::Pause | KeyAction::Send => true,
+                KeyAction::Flip => session.is_composing() || session.has_flip_window(),
+            };
+        }
+        if !policy.enabled || policy.use_system_ime || session.paused() {
+            return false;
         }
         let Some(key) = key_for(vk) else { return false };
         matches!(key, Key::Letter(_))
@@ -303,18 +313,18 @@ impl Inner {
         }
         self.note_key_down(vk, lparam);
         let action = self.key_action(vk, lparam);
+        let pause = action == Some(KeyAction::Pause);
+        if !self.wants(vk, lparam) {
+            return false;
+        }
         if action == Some(KeyAction::Send) {
             if (lparam >> 30) & 1 == 0 {
                 self.send_hangul_shortcut();
             }
             return true; // the Han/Eng key itself is replaced by the shortcut
         }
-        let pause = action == Some(KeyAction::Pause);
         if pause && (lparam >> 30) & 1 == 1 {
             return true; // auto-repeat of the pause key
-        }
-        if !pause && !self.wants(vk, lparam) {
-            return false;
         }
         let key = match action {
             Some(KeyAction::Pause | KeyAction::Send) => None,
@@ -375,9 +385,19 @@ impl Inner {
         if self.pending_modifier.take() != Some(key) {
             return false;
         }
+        let cached = self.policy.get();
+        if !cached.enabled || cached.use_system_ime {
+            return false;
+        }
         let action = self.settings.borrow().key_action(Mods::NONE, key);
         self.trace(&format!("modifier up alone: {action:?}"));
-        action.is_some_and(|action| self.act_on(context, action))
+        action.is_some_and(|action| {
+            let allowed = {
+                let session = self.session();
+                allows_key_action(action, session.policy(), session.paused())
+            };
+            allowed && self.act_on(context, action)
+        })
     }
 
     /// The right Alt went down or up on this thread (`hook`). True: it is an assigned key,
@@ -390,6 +410,15 @@ impl Inner {
             return false;
         };
         drop(settings);
+        let (policy, paused) = self
+            .session
+            .try_borrow()
+            .ok()
+            .and_then(|s| s.as_ref().map(|s| (s.policy(), s.paused())))
+            .unwrap_or((self.policy.get(), false));
+        if !allows_key_action(action, policy, paused) {
+            return false;
+        }
         if up {
             self.trace(&format!("right Alt: {action:?}"));
             let context = self.thread_mgr.borrow().as_ref().and_then(|tm| {
@@ -471,12 +500,25 @@ impl Inner {
         } else if stamps != self.stamps.get() {
             self.stamps.set(stamps);
             *self.settings.borrow_mut() = Settings::load(Settings::store_path().as_deref());
+            self.policy.set(
+                AppPolicies::load(AppPolicies::store_path().as_deref()).policy(Some(&self.exe)),
+            );
             reload_engines();
             *slot = None; // rebuilt with the new files on the next key
         } else if let Some(session) = slot.as_mut() {
             session.activate(Some(&self.exe));
         }
     }
+}
+
+/// Whether `action` is allowed under `policy` and `paused`: disabled or system-IME apps let
+/// every key pass through untouched, and a paused field only keeps the pause key so the user can
+/// resume.
+fn allows_key_action(action: KeyAction, policy: AppPolicy, paused: bool) -> bool {
+    if !policy.enabled || policy.use_system_ime {
+        return false;
+    }
+    !paused || action == KeyAction::Pause
 }
 
 /// A text field of an app that talks IMM32 (TSF builds a transitory document for it).
@@ -573,10 +615,10 @@ impl TextService_Impl {
             .set(unsafe { source.AdviseSink(&ITfThreadMgrEventSink::IID, &thread_sink)? });
 
         // An app set to use the system's Korean IME: step aside once this callback is over.
-        if AppPolicies::load(AppPolicies::store_path().as_deref())
-            .policy(Some(&inner.exe))
-            .use_system_ime
-        {
+        let policy =
+            AppPolicies::load(AppPolicies::store_path().as_deref()).policy(Some(&inner.exe));
+        inner.policy.set(policy);
+        if policy.use_system_ime {
             inner.trace("handing over to the system Korean IME");
             crate::delegate::hand_over();
         }
@@ -755,5 +797,38 @@ impl ITfCompositionSink_Impl for CompositionSink_Impl {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn key_actions_respect_app_policy_and_pause() {
+        let standard = AppPolicy::STANDARD;
+        assert!(allows_key_action(KeyAction::Send, standard, false));
+        assert!(allows_key_action(KeyAction::Flip, standard, false));
+        assert!(allows_key_action(KeyAction::Pause, standard, false));
+
+        // Pausing lets Han/Eng shortcuts and flips pass through, while keeping resume.
+        assert!(!allows_key_action(KeyAction::Send, standard, true));
+        assert!(!allows_key_action(KeyAction::Flip, standard, true));
+        assert!(allows_key_action(KeyAction::Pause, standard, true));
+
+        let system_ime = AppPolicy {
+            use_system_ime: true,
+            ..standard
+        };
+        let disabled = AppPolicy {
+            enabled: false,
+            ..standard
+        };
+        for policy in [system_ime, disabled] {
+            for action in [KeyAction::Send, KeyAction::Flip, KeyAction::Pause] {
+                assert!(!allows_key_action(action, policy, false));
+                assert!(!allows_key_action(action, policy, true));
+            }
+        }
     }
 }

@@ -13,6 +13,7 @@ Korean version: [CHANGELOG.md](CHANGELOG.md).
 
 - Fixed the Windows installer's per-user profile activation (`EnableForUser`) failing under PowerShell 7 with a `rundll32.exe` argument parsing error (`Missing entry: $dll64,`).
 - Deferred learning for boundary-committed words until the post-commit undo window closes, so reversing a correction or switching to another language records only the final choice without leaving intermediate shape or stem evidence.
+- Updated the Windows Han/Eng global hook and text service to pass the key through untouched for Samsung Multi Control, pointer-trapped remote control sessions, apps configured as disabled or system-IME, and paused fields.
 - Digits now supply their context to the following word, including after another word, so units such as `10cm` and `10fps` keep their Latin reading. Deleting an owned suffix preserves its numeric origin, while context changes and internal word splits prevent that origin from leaking to unrelated text.
 - Explicit language corrections on unchanged input and context now learn against the reading actually shown. Hidden final scoring no longer prevents those corrections from being learned or treats a return to the original reading as a new correction. Existing scoring after editing a forced word and ordinary confirmation behavior are preserved.
 

@@ -145,9 +145,25 @@ const MESSENGERS: &[&str] = &[
     "line",
 ];
 
+/// Cross-device input and remote control hosts: step aside so keys (including Han/Eng)
+/// reach the controlled device untouched.
+const REMOTE_CONTROL: &[&str] = &[
+    "samsungmulticontrol.exe",
+    "samsungmulticontrolhelper.exe",
+    "samsungmulticontrolservice.exe",
+    "windowsmcfcore.exe",
+    "samsungcontinuityservice.exe",
+];
+
 /// What we know about an app without the user saying anything. The user's own entry for the
 /// app is applied on top, so any of this can be turned off in `apps.json`.
 fn builtin(id: &str) -> Option<Override> {
+    if REMOTE_CONTROL.contains(&id) {
+        return Some(Override {
+            use_system_ime: Some(true),
+            ..Override::default()
+        });
+    }
     if TERMINALS.contains(&id) {
         return Some(Override {
             conversion_threshold: Some(AppPolicy::STRICT_THRESHOLD),
@@ -533,6 +549,28 @@ mod tests {
         assert!(!policies.policy(Some("notepad.exe")).use_system_ime);
         let parsed: Override = serde_json::from_str(r#"{"useSystemIme": true}"#).unwrap();
         assert_eq!(parsed.use_system_ime, Some(true));
+    }
+
+    #[test]
+    fn remote_control_apps_use_system_ime_by_default_and_can_be_overridden() {
+        let none = AppPolicies::default();
+        for exe in [
+            "SamsungMultiControl.exe",
+            "SamsungMultiControlHelper.exe",
+            "SamsungMultiControlService.exe",
+            "WindowsMCFCore.exe",
+            "SamsungContinuityService.exe",
+        ] {
+            assert!(none.policy(Some(exe)).use_system_ime, "{exe}");
+        }
+        let mine = AppPolicies::new([(
+            "samsungmulticontrol.exe".to_string(),
+            Override {
+                use_system_ime: Some(false),
+                ..Override::default()
+            },
+        )]);
+        assert!(!mine.policy(Some("SamsungMultiControl.exe")).use_system_ime);
     }
 
     #[test]
